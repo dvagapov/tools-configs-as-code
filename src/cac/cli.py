@@ -50,6 +50,11 @@ def main(argv=None):
     wr.add_argument("--project", help="project repo; enables the wiki_update worker")
     wr.add_argument("--timeout", type=int, default=600, help="seconds per worker")
 
+    ap = wf.add_parser("approve", help="approve the current .cac/plan.md of a run (interactive terminal only)")
+    ap.add_argument("--repo", required=True)
+    ap.add_argument("--audit-dir", required=True)
+    ap.add_argument("--run-id", required=True)
+
     sc = sub.add_parser("scan", help="secret scan of a project repo")
     sc.add_argument("dir", nargs="?", default=".")
     sc.add_argument("--staged", action="store_true", help="scan staged content only (pre-commit)")
@@ -91,6 +96,12 @@ def main(argv=None):
 def _workflow(a):
     if not re.fullmatch(r"[A-Za-z0-9_-]+", a.run_id):
         raise ConfigError(f"invalid run id: {a.run_id}")
+    if a.cmd == "approve":
+        if not sys.stdin.isatty():
+            raise ConfigError("approve needs an interactive terminal: it is a human decision")
+        digest = orca_adapter.write_approval(a.repo, Path(a.audit_dir) / f"{a.run_id}.approved")
+        print(f"approved plan sha256:{digest[:12]}")
+        return 0
     defaults = Path(__file__).resolve().parents[2] / "framework" / "defaults.yaml"
     audit_dir = Path(a.audit_dir)
     config = load_config(defaults, a.workspace, a.policy)

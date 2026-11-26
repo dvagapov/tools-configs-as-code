@@ -89,6 +89,7 @@ Fixture: `dvagapov/orca-workflow-fixture`, run `r_t1f`, claude-first, desktop ap
 `intake → plan → plan_gate → implement → precommit_review → verify_author → verify_run → final_review → publish → await_merge → wiki_update → done`
 
 - `plan_gate` stayed closed until the approval file existed outside the repo. Typing "approved" in chat did not open it.
+- Found on the citable-agency run: a preflight stop (`no_runtime`) sent the run back to `intake`, and the old approval file then approved a re-made plan. Fixed: preflight stops resume at the last state, and the approval file now holds the sha256 of `.cac/plan.md`. Create it with `cac workflow approve` (interactive terminal only). An edited or re-made plan needs a new approval.
 - `publish` opened draft PR #1. The human merged it; `await_merge` read `merged`.
 - `wiki_update` ran a claude worker in a separate local project repo. It added `wiki/pages/hello-function.md` and updated the index and log. `cac wiki lint` passed. The changes were left uncommitted.
 - Resume works: a run restarts at the human gate it waited at, or at the state that ended `blocked:<tool error>`. Policy stops restart at `intake`.

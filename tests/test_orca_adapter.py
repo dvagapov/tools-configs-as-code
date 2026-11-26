@@ -1,6 +1,9 @@
 import json
 
-from cac.orca_adapter import OrcaAdapter, probe
+import pytest
+
+from cac.config import ConfigError
+from cac.orca_adapter import OrcaAdapter, plan_digest, probe, write_approval
 
 PROFILES = {"planner": {"agent": "claude", "model": "opus", "effort": "high"},
             "implementer": {"agent": "claude", "model": None},
@@ -58,11 +61,31 @@ def test_remediate_uses_the_implementer_worker(tmp_path):
     assert "Verification failed" in spec[spec.index("--spec") + 1]
 
 
-def test_gate_waits_until_approval_file_exists(tmp_path):
+def _plan(tmp_path, text):
+    (tmp_path / ".cac").mkdir(exist_ok=True)
+    (tmp_path / ".cac" / "plan.md").write_text(text)
+
+
+def test_gate_approves_only_the_plan_that_was_approved(tmp_path):
     a, _ = make(tmp_path)
-    assert a("plan_gate") == "pending"
+    assert a("plan_gate") == "pending"  # no plan, no approval
+    _plan(tmp_path, "plan v1")
+    assert a("plan_gate") == "pending"  # plan, no approval
     (tmp_path / "r.approved").write_text("")
+    assert a("plan_gate") == "pending"  # an empty file is not an approval
+    write_approval(tmp_path, tmp_path / "r.approved")
     assert a("plan_gate") == "approved"
+    _plan(tmp_path, "plan v2")  # re-planned or edited after approval
+    assert a("plan_gate") == "pending"
+
+
+def test_write_approval_needs_a_plan_and_records_its_digest(tmp_path):
+    with pytest.raises(ConfigError):
+        write_approval(tmp_path, tmp_path / "a" / "r.approved")
+    _plan(tmp_path, "plan v1")
+    digest = write_approval(tmp_path, tmp_path / "a" / "r.approved")
+    assert digest == plan_digest(tmp_path)
+    assert (tmp_path / "a" / "r.approved").read_text().strip() == digest
 
 
 def test_both_review_states_share_the_findings_file(tmp_path):

@@ -20,18 +20,26 @@ def _manifest_path(config, repo_dir):
     return path
 
 
+PREFLIGHT_STOPS = {"no_runtime", "drift"}  # raised before any state runs: they say nothing about the run itself
+
+
 def _resume_state(audit_dir, run_id):
-    """Where a stopped run continues: a human gate it waited at, or the state whose worker or tool
-    reported blocked:<reason> (a tool error, not a policy stop). Anything else restarts at intake."""
-    manifest = Path(audit_dir) / f"{run_id}.manifest.yaml"
+    """Where a stopped run continues, read from its audit log: the human gate it waited at, or the
+    state whose worker or tool reported blocked:<reason> (a tool error). Preflight stops are
+    ignored: they happen before any state runs. Any other stop restarts at intake."""
     log = Path(audit_dir) / f"{run_id}.jsonl"
-    if not manifest.is_file():
+    if not log.is_file():
         return "intake"
-    final = (yaml.safe_load(manifest.read_text()) or {}).get("result", {}).get("final", "")
-    if final.startswith("waiting:"):
-        return final.split(":", 1)[1]
-    if final.startswith("blocked:") and log.is_file():
-        outcomes = [e for e in map(json.loads, log.read_text().splitlines()) if e.get("event") == "outcome"]
+    events = [json.loads(line) for line in log.read_text().splitlines()]
+    while events and events[-1].get("event") == "blocked" and events[-1].get("reason") in PREFLIGHT_STOPS:
+        events.pop()
+    if not events:
+        return "intake"
+    last = events[-1]
+    if last.get("event") == "outcome" and last["outcome"] == "pending":
+        return last["state"]
+    if last.get("event") == "blocked":
+        outcomes = [e for e in events if e.get("event") == "outcome"]
         if outcomes and outcomes[-1]["outcome"].startswith("blocked:"):
             return outcomes[-1]["state"]
     return "intake"

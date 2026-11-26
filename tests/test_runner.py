@@ -125,3 +125,41 @@ def test_tool_error_block_resumes_at_its_state_but_policy_stops_do_not(env):
     run_workflow(DEFAULTS, env.ws, env.policy, env.repo, adapter, {**PROBES, "runtime": "down"}, env.audit, "r_7")
     assert run_workflow(DEFAULTS, env.ws, env.policy, env.repo, adapter, PROBES, env.audit, "r_7").final == "done"
     assert seen[0] == "intake"
+
+
+def test_preflight_stop_does_not_lose_the_gate_a_run_waited_at(env):
+    env.write_verify("pass")
+    seen, approved = [], []
+
+    def adapter(state):
+        seen.append(state)
+        return "pending" if state == "plan_gate" and not approved else SCRIPT.get(state, "ok")
+
+    def again(probes):
+        return run_workflow(DEFAULTS, env.ws, env.policy, env.repo, adapter, probes, env.audit, "r_6")
+
+    assert again(PROBES).final == "waiting:plan_gate"
+    assert again({**PROBES, "runtime": "down"}).final == "blocked:no_runtime"
+    assert again({**PROBES, "claude": "9.9"}).final == "blocked:drift"  # stops stack up in the log
+    seen.clear()
+    approved.append(1)
+    assert again(PROBES).final == "done"
+    assert seen[0] == "plan_gate" and "plan" not in seen
+
+
+def test_preflight_stop_after_a_policy_stop_still_restarts_at_intake(env):
+    env.write_verify("pass")
+    seen = []
+
+    def adapter(state):
+        seen.append(state)
+        return "fail" if state == "plan" else "ok"  # plan never works: retries_exhausted
+
+    def again(probes):
+        return run_workflow(DEFAULTS, env.ws, env.policy, env.repo, adapter, probes, env.audit, "r_5")
+
+    assert again(PROBES).final == "blocked:retries_exhausted"
+    again({**PROBES, "runtime": "down"})
+    seen.clear()
+    again(PROBES)
+    assert seen[0] == "intake"

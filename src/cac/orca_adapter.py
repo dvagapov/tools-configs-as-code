@@ -5,6 +5,7 @@ wrapper-side (see codex.py, gitops.py) because Orca launches Codex unsandboxed.
 The machine owns every transition; this adapter only reports an outcome string
 per state.
 """
+import hashlib
 import json
 import re
 import subprocess
@@ -61,6 +62,22 @@ def probe(run=subprocess.run):
     }
 
 
+def plan_digest(repo_dir):
+    """sha256 of .cac/plan.md, or None if there is no plan. An approval is valid only for this content."""
+    plan = Path(repo_dir) / ".cac" / "plan.md"
+    return hashlib.sha256(plan.read_bytes()).hexdigest() if plan.is_file() else None
+
+
+def write_approval(repo_dir, approval_file):
+    """Record the human's approval of the plan as it is now. Returns the digest."""
+    digest = plan_digest(repo_dir)
+    if digest is None:
+        raise ConfigError(f"no plan to approve: {Path(repo_dir) / '.cac' / 'plan.md'} is missing")
+    Path(approval_file).parent.mkdir(parents=True, exist_ok=True)
+    Path(approval_file).write_text(digest + "\n", encoding="utf-8")
+    return digest
+
+
 class OrcaAdapter:
     def __init__(self, repo_dir, task, run_id, config, profiles, approval_file, project=None,
                  run=subprocess.run, sleep=time.sleep, timeout_s=600, poll_s=5,
@@ -107,8 +124,11 @@ class OrcaAdapter:
         if state == "intake":
             return "ok"
         if state == "plan_gate":
-            # The approval file lives outside the repo so a worker cannot create it.
-            return "approved" if self.approval.is_file() else "pending"
+            # The approval file lives outside the repo so a worker cannot create it, and it holds the
+            # digest of the approved plan, so a re-planned or edited plan needs a new approval.
+            digest = plan_digest(self.repo)
+            ok = digest and self.approval.is_file() and self.approval.read_text(encoding="utf-8").strip() == digest
+            return "approved" if ok else "pending"
         if state in WORKER_STATES:
             role, prompt = WORKER_STATES[state]
             return self._worker(role, prompt.format(task=self.task), self.repo)
